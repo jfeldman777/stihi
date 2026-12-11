@@ -31,6 +31,7 @@
   const BOOK_KEY = 'stihi.book';
   const SETTINGS_KEY = 'stihi.bookSettings';
   let book = loadBook();
+  const foldedPoems = new Set();
 
   function normalize(s) {
     return s.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -535,13 +536,35 @@
         ? 'Подборка пока пуста. Откройте стихотворение или раздел и нажмите «+ В подборку».'
         : el('b', { text: poemsWord(list.length) })),
       list.length ? el('section', { class: 'book-read' },
-        ...list.map((p, i) => el('article', { class: 'book-poem' },
-          el('div', { class: 'book-poem-head' },
-            el('h2', {},
-              el('span', { class: 'num', text: (i + 1) + '. ' }),
-              el('a', { href: '#/p/' + p.id, text: p.title })),
-            bookOps(i, p.id)),
-          el('div', { class: 'poem-text', text: p.text })))) : null,
+        ...list.map((p, i) => {
+          const folded = foldedPoems.has(p.id);
+          const article = el('article', { class: 'book-poem' + (folded ? ' folded' : '') });
+          const fold = el('button', {
+            class: 'fold',
+            type: 'button',
+            title: folded ? 'Развернуть' : 'Свернуть',
+            'aria-expanded': folded ? 'false' : 'true',
+            'aria-label': folded ? 'Развернуть' : 'Свернуть',
+            onclick: () => {
+              const now = article.classList.toggle('folded');
+              if (now) foldedPoems.add(p.id); else foldedPoems.delete(p.id);
+              const label = now ? 'Развернуть' : 'Свернуть';
+              fold.title = label;
+              fold.setAttribute('aria-label', label);
+              fold.setAttribute('aria-expanded', String(!now));
+              fold.textContent = now ? '▸' : '▾';
+            },
+          }, folded ? '▸' : '▾');
+          article.append(
+            el('div', { class: 'book-poem-head' },
+              fold,
+              el('h2', {},
+                el('span', { class: 'num', text: (i + 1) + '. ' }),
+                el('a', { href: '#/p/' + p.id, text: p.title })),
+              bookOps(i, p.id)),
+            el('div', { class: 'poem-text', text: p.text }));
+          return article;
+        })) : null,
       list.length ? el('div', { class: 'book-toolbar' },
         el('span', { class: 'muted', text: 'Сортировать:' }),
         ...SORTS.map(([label, sort]) => el('button', {
