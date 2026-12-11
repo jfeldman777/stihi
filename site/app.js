@@ -81,7 +81,10 @@
   }
 
   function updateBookMarks() {
-    bookCount.textContent = book.length ? book.length : '';
+    const count = book.length ? String(book.length) : '';
+    bookCount.textContent = count;
+    const sideCount = document.getElementById('sideBookCount');
+    if (sideCount) sideCount.textContent = count;
     for (const link of sidebar.querySelectorAll('a[data-id]')) {
       link.classList.toggle('in-book', inBook(link.dataset.id));
     }
@@ -152,6 +155,9 @@
   const aboutLink = cls => el('a', { class: cls, href: ABOUT_URL, target: '_blank', rel: 'noopener', text: 'Об авторе' });
 
   function buildSidebar() {
+    sidebar.append(el('a', { class: 'sidebar-book', href: '#/book' },
+      'Подборка',
+      el('span', { class: 'count', id: 'sideBookCount' })));
     for (const sec of sections) {
       const list = el('ul', { class: 'toc' }, ...sec.poems.map(p =>
         el('li', {}, el('a', { href: '#/p/' + p.id, 'data-id': p.id, text: p.title }))));
@@ -170,7 +176,9 @@
   function markActive(id) {
     const prev = sidebar.querySelector('a.active');
     if (prev) prev.classList.remove('active');
-    const link = id && sidebar.querySelector(`a[data-id="${id}"]`);
+    const bookLink = sidebar.querySelector('.sidebar-book');
+    if (bookLink) bookLink.classList.toggle('active', id === 'book');
+    const link = id && id !== 'book' && sidebar.querySelector(`a[data-id="${id}"]`);
     if (link) {
       link.classList.add('active');
       link.scrollIntoView({ block: 'nearest' });
@@ -402,7 +410,7 @@
   }
 
   function showBook() {
-    markActive(null);
+    markActive('book');
     const settings = loadSettings();
     const list = book.map(id => byId.get(id));
     const bookletStats = el('p', { class: 'muted' });
@@ -490,6 +498,12 @@
       el('p', { class: 'book-stats' }, empty
         ? 'Подборка пока пуста. Откройте стихотворение или раздел и нажмите «+ В подборку».'
         : el('b', { text: poemsWord(list.length) })),
+      list.length ? el('section', { class: 'book-read' },
+        ...list.map((p, i) => el('article', { class: 'book-poem' },
+          el('h2', {},
+            el('span', { class: 'num', text: (i + 1) + '. ' }),
+            el('a', { href: '#/p/' + p.id, text: p.title })),
+          el('div', { class: 'poem-text', text: p.text })))) : null,
       list.length ? el('div', { class: 'book-toolbar' },
         el('span', { class: 'muted', text: 'Сортировать:' }),
         ...SORTS.map(([label, sort]) => el('button', {
