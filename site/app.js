@@ -363,6 +363,51 @@
     refresh();
   }
 
+  function svgIcon(d) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.append(path);
+    return svg;
+  }
+
+  function bookOps(i, id) {
+    return el('div', { class: 'book-ops' },
+      el('button', {
+        class: 'icon-btn',
+        type: 'button',
+        title: 'Исключить',
+        'aria-label': 'Исключить',
+        onclick: () => {
+          setInBook([id], false);
+          refresh();
+        },
+      }, svgIcon('M6 6l12 12M18 6L6 18')),
+      el('button', {
+        class: 'icon-btn',
+        type: 'button',
+        title: 'Вверх',
+        'aria-label': 'Вверх',
+        disabled: i === 0,
+        onclick: () => moveInBook(i, i - 1),
+      }, svgIcon('M12 19V5M6 12l6-6 6 6')),
+      el('button', {
+        class: 'icon-btn',
+        type: 'button',
+        title: 'Вниз',
+        'aria-label': 'Вниз',
+        disabled: i === book.length - 1,
+        onclick: () => moveInBook(i, i + 1),
+      }, svgIcon('M12 5v14M6 12l6 6 6-6')));
+  }
+
   function docxOptions(settings) {
     return {
       title: settings.title.trim() || 'Стихотворения',
@@ -451,16 +496,7 @@
       el('div', { class: 'book-item' },
         el('a', { href: '#/p/' + p.id, text: p.title }),
         el('small', { class: 'muted', text: [sections[p.s].name, p.info].filter(Boolean).join(' · ') })),
-      el('button', { class: 'icon-btn', title: 'Выше', disabled: i === 0, onclick: () => moveInBook(i, i - 1) }, '↑'),
-      el('button', { class: 'icon-btn', title: 'Ниже', disabled: i === list.length - 1, onclick: () => moveInBook(i, i + 1) }, '↓'),
-      el('button', {
-        class: 'icon-btn',
-        title: 'Убрать из подборки',
-        onclick: () => {
-          setInBook([p.id], false);
-          refresh();
-        },
-      }, '✕'))));
+      bookOps(i, p.id))));
 
     const clearDropMarks = () => listEl.querySelectorAll('.drop-target, .dragging')
       .forEach(li => li.classList.remove('drop-target', 'dragging'));
@@ -500,9 +536,11 @@
         : el('b', { text: poemsWord(list.length) })),
       list.length ? el('section', { class: 'book-read' },
         ...list.map((p, i) => el('article', { class: 'book-poem' },
-          el('h2', {},
-            el('span', { class: 'num', text: (i + 1) + '. ' }),
-            el('a', { href: '#/p/' + p.id, text: p.title })),
+          el('div', { class: 'book-poem-head' },
+            el('h2', {},
+              el('span', { class: 'num', text: (i + 1) + '. ' }),
+              el('a', { href: '#/p/' + p.id, text: p.title })),
+            bookOps(i, p.id)),
           el('div', { class: 'poem-text', text: p.text })))) : null,
       list.length ? el('div', { class: 'book-toolbar' },
         el('span', { class: 'muted', text: 'Сортировать:' }),
