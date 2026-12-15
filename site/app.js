@@ -67,9 +67,12 @@
     }
   }
 
+  let selectionSync = null;
+
   function saveBook() {
     localStorage.setItem(BOOK_KEY, JSON.stringify(book));
     updateBookMarks();
+    if (selectionSync) selectionSync.note(book.slice());
   }
 
   const inBook = id => book.includes(id);
@@ -89,6 +92,21 @@
     for (const link of sidebar.querySelectorAll('a[data-id]')) {
       link.classList.toggle('in-book', inBook(link.dataset.id));
     }
+  }
+
+  if (window.PoemVoice && PoemVoice.syncSelection) {
+    selectionSync = PoemVoice.syncSelection('stihi', {
+      loadLocal: () => book.slice(),
+      saveLocal: (ids) => {
+        book = (Array.isArray(ids) ? ids : []).map(String).filter(id => byId.has(id));
+        localStorage.setItem(BOOK_KEY, JSON.stringify(book));
+      },
+      onChange: () => {
+        updateBookMarks();
+        if (decodeURIComponent(location.hash.slice(1)) === '/book') refresh();
+      },
+    });
+    selectionSync.pull();
   }
 
   function loadSettings() {
@@ -538,11 +556,24 @@
     });
 
     const empty = !list.length;
+    const syncStatus = el('p', { class: 'muted' });
+    const syncBtn = el('button', {
+      class: 'secondary',
+      type: 'button',
+      hidden: true,
+      onclick: () => { if (selectionSync) selectionSync.upload(); },
+    }, 'Выгрузить подборку на сервер');
+    if (selectionSync) {
+      selectionSync.setStatus(text => { syncStatus.textContent = text || ''; });
+      selectionSync.bind(syncBtn);
+    }
     setView('Подборка — ' + data.author,
       el('h1', { text: 'Подборка' }),
       el('p', { class: 'book-stats' }, empty
         ? 'Подборка пока пуста. Откройте стихотворение или раздел и нажмите «+ В подборку».'
         : el('b', { text: poemsWord(list.length) })),
+      syncBtn,
+      syncStatus,
       list.length ? el('section', { class: 'book-read' },
         ...list.map((p, i) => {
           const folded = foldedPoems.has(p.id);

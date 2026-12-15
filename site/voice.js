@@ -25,10 +25,10 @@
     return base ? base + path : path;
   }
 
-  function askPin() {
+  function askPin(purpose) {
     if (!voiceBase()) return '';
     if (/^\d{4}$/.test(authorPin)) return authorPin;
-    var entered = window.prompt('Код из 4 цифр, чтобы сохранить запись на сервер');
+    var entered = window.prompt(purpose || 'Код из 4 цифр, чтобы сохранить запись на сервер');
     if (entered == null) return null;
     entered = String(entered).trim();
     if (!/^\d{4}$/.test(entered)) return false;
@@ -365,5 +365,90 @@
     document.head.appendChild(css);
   }
 
-  window.PoemVoice = { bar: bar, play: play, stop: stop, has: has };
+  function syncSelection(name, hooks) {
+    var dirtyKey = 'selection-pending:' + name;
+    var saved = null;
+    var button = null;
+    var statusFn = null;
+    var gen = 0;
+
+    function isDirty() {
+      try { return localStorage.getItem(dirtyKey) === '1'; } catch (e) { return false; }
+    }
+    function paintButton() {
+      if (!button) return;
+      var local = hooks.loadLocal() || [];
+      var offer = isDirty() || ((saved === false || saved === null) && local.length > 0);
+      button.hidden = !offer;
+    }
+    function setDirty(on) {
+      try {
+        if (on) localStorage.setItem(dirtyKey, '1');
+        else localStorage.removeItem(dirtyKey);
+      } catch (e) {}
+      paintButton();
+    }
+    function say(text) { if (statusFn) statusFn(text || ''); }
+
+    function pull() {
+      var host = location.hostname;
+      if (host !== '127.0.0.1' && host !== 'localhost' && !voiceBase()) return Promise.resolve();
+      return fetch(voiceUrl('/voices/selection/' + name), { cache: 'no-store' }).then(function (res) {
+        if (!res.ok) throw new Error();
+        return res.json();
+      }).then(function (data) {
+        saved = !!(data && data.saved);
+        if (saved && !isDirty() && Array.isArray(data.items)) {
+          hooks.saveLocal(data.items);
+          hooks.onChange(data.items);
+        }
+        paintButton();
+      }).catch(function () { paintButton(); });
+    }
+
+    function push(list, prompt) {
+      var pin = '';
+      if (voiceBase()) {
+        if (prompt) {
+          pin = askPin('Код из 4 цифр, чтобы сохранить подборку на сервер');
+          if (pin === null) return Promise.resolve(false);
+          if (pin === false) { say('Нужны 4 цифры'); setDirty(true); return Promise.resolve(false); }
+        } else if (!/^\d{4}$/.test(authorPin)) {
+          setDirty(true);
+          return Promise.resolve(false);
+        } else pin = authorPin;
+      }
+      var my = ++gen;
+      var headers = { 'Content-Type': 'application/json' };
+      if (pin) headers['X-Voice-Pin'] = pin;
+      return fetch(voiceUrl('/voices/selection/' + name), {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify(list),
+      }).then(function (res) {
+        if (!res.ok) return readFailure(res);
+        return res.json();
+      }).then(function () {
+        saved = true;
+        if (my === gen) setDirty(false);
+        say('Подборка сохранена на сервере');
+        return true;
+      }).catch(function (err) {
+        if (err && err.status === 401) authorPin = '';
+        if (my === gen) setDirty(true);
+        say((err && err.status && err.message) ? err.message : 'Не удалось сохранить подборку');
+        return false;
+      });
+    }
+
+    return {
+      pull: pull,
+      note: function (list) { return push(list, false); },
+      upload: function () { return push(hooks.loadLocal() || [], true); },
+      bind: function (node) { button = node; paintButton(); },
+      setStatus: function (fn) { statusFn = fn; },
+    };
+  }
+
+  window.PoemVoice = { bar: bar, play: play, stop: stop, has: has, syncSelection: syncSelection };
 })();
