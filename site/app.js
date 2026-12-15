@@ -161,7 +161,9 @@
       el('span', { class: 'count', id: 'sideBookCount' })));
     for (const sec of sections) {
       const list = el('ul', { class: 'toc' }, ...sec.poems.map(p =>
-        el('li', {}, el('a', { href: '#/p/' + p.id, 'data-id': p.id, text: p.title }))));
+        el('li', {},
+          el('a', { href: '#/p/' + p.id, 'data-id': p.id, text: p.title }),
+          PoemVoice.play(voiceKey(p.id)))));
       sidebar.append(el('details', { 'data-section': sec.index },
         el('summary', {}, el('span', { text: sec.name }), el('span', { class: 'count', text: sec.poems.length })),
         list));
@@ -192,6 +194,7 @@
         el('a', { href: '#/p/' + p.id },
           el('span', { class: 'num', text: p.id }),
           el('span', { class: 'title', text: p.title })),
+        PoemVoice.play(voiceKey(p.id)),
         bookToggle(p, true)),
       extra ? extra(p) : null)));
   }
@@ -252,7 +255,10 @@
     return parts;
   }
 
+  function voiceKey(id) { return 's:' + id; }
+
   function setView(title, ...nodes) {
+    if (window.PoemVoice) PoemVoice.stop();
     document.title = title;
     main.replaceChildren(...nodes.filter(Boolean));
     window.scrollTo(0, 0);
@@ -309,6 +315,7 @@
             el('a', { href: '#/s/' + sec.index, text: sec.name })),
           el('span', { class: 'num', text: '№ ' + p.id })),
         el('h1', { text: p.title }),
+        PoemVoice.bar(voiceKey(p.id)),
         el('div', { class: 'poem-text', text: p.text }),
         el('div', { class: 'poem-foot' },
           el('p', { class: 'meta' },
@@ -494,10 +501,11 @@
     const listEl = el('ol', { class: 'book-list' }, ...list.map((p, i) => el('li', { draggable: 'true', 'data-pos': i },
       el('span', { class: 'handle', title: 'Перетащите, чтобы поменять порядок', text: '⋮⋮' }),
       el('span', { class: 'num', text: i + 1 }),
-      el('div', { class: 'book-item' },
-        el('a', { href: '#/p/' + p.id, text: p.title }),
-        el('small', { class: 'muted', text: [sections[p.s].name, p.info].filter(Boolean).join(' · ') })),
-      bookOps(i, p.id))));
+        el('div', { class: 'book-item' },
+          el('a', { href: '#/p/' + p.id, text: p.title }),
+          el('small', { class: 'muted', text: [sections[p.s].name, p.info].filter(Boolean).join(' · ') })),
+        PoemVoice.play(voiceKey(p.id)),
+        bookOps(i, p.id))));
 
     const clearDropMarks = () => listEl.querySelectorAll('.drop-target, .dragging')
       .forEach(li => li.classList.remove('drop-target', 'dragging'));
@@ -562,6 +570,7 @@
                 el('span', { class: 'num', text: (i + 1) + '. ' }),
                 el('a', { href: '#/p/' + p.id, text: p.title })),
               bookOps(i, p.id)),
+            PoemVoice.bar(voiceKey(p.id)),
             el('div', { class: 'poem-text', text: p.text }));
           return article;
         })) : null,

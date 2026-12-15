@@ -1,0 +1,311 @@
+/* Record a poem, then save it into the voice library folder by button. */
+(function () {
+  var pending = new Map();
+  var saved = {};
+  var urls = new Map();
+  var widgets = new Set();
+  var audio = new Audio();
+  var playingKey = null;
+  var recorder = null;
+  var recKey = null;
+  var recGen = 0;
+  var recTimer = null;
+
+  audio.addEventListener('ended', function () {
+    playingKey = null;
+    paintAll();
+  });
+
+  function has(key) { return pending.has(key) || Object.prototype.hasOwnProperty.call(saved, key); }
+
+  function loadLibrary() {
+    fetch('/voices/index.json', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error();
+      return res.json();
+    }).then(function (data) {
+      saved = data && typeof data === 'object' ? data : {};
+      paintAll();
+    }).catch(function () {});
+  }
+
+  function hold(key, blob) {
+    if (urls.has(key)) URL.revokeObjectURL(urls.get(key));
+    urls.set(key, URL.createObjectURL(blob));
+    pending.set(key, blob);
+    paintAll();
+  }
+
+  function forget(key) {
+    if (playingKey === key) {
+      audio.pause();
+      playingKey = null;
+    }
+    pending.delete(key);
+    if (urls.has(key)) {
+      URL.revokeObjectURL(urls.get(key));
+      urls.delete(key);
+    }
+    if (Object.prototype.hasOwnProperty.call(saved, key)) {
+      delete saved[key];
+      fetch('/voices/delete', { method: 'POST', headers: { 'X-Voice-Key': key } }).catch(function () {});
+    }
+    paintAll();
+  }
+
+  function saveToLibrary(key, status) {
+    var blob = pending.get(key);
+    if (!blob) {
+      status.textContent = 'Сначала запишите';
+      return;
+    }
+    status.textContent = 'Сохраняю…';
+    fetch('/voices/save', {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type || 'audio/webm', 'X-Voice-Key': key },
+      body: blob,
+    }).then(function (res) {
+      if (!res.ok) throw new Error();
+      return res.json();
+    }).then(function (info) {
+      saved[key] = info.file;
+      pending.delete(key);
+      if (urls.has(key)) {
+        URL.revokeObjectURL(urls.get(key));
+        urls.delete(key);
+      }
+      status.textContent = 'Сохранено в библиотеку';
+      paintAll();
+    }).catch(function () {
+      status.textContent = 'Не удалось записать в библиотеку';
+    });
+  }
+
+  loadLibrary();
+
+  function paintAll() {
+    widgets.forEach(function (w) {
+      if (w.node.isConnected) {
+        w.seen = true;
+        w.paint();
+      } else if (w.seen) widgets.delete(w);
+    });
+  }
+
+  function track(node, paint) {
+    var w = { node: node, paint: paint, seen: false };
+    widgets.add(w);
+    paint();
+    var left = 8;
+    function wait() {
+      requestAnimationFrame(function () {
+        if (!widgets.has(w)) return;
+        if (w.node.isConnected) {
+          w.seen = true;
+          w.paint();
+        } else if (left > 0) {
+          left -= 1;
+          wait();
+        }
+      });
+    }
+    wait();
+  }
+
+  function mimeType() {
+    if (!window.MediaRecorder) return '';
+    var types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+    for (var i = 0; i < types.length; i++) {
+      if (MediaRecorder.isTypeSupported(types[i])) return types[i];
+    }
+    return '';
+  }
+
+  function clock(ms) {
+    var s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function stopPlayback() {
+    if (!audio.paused) audio.pause();
+    playingKey = null;
+  }
+
+  function urlFor(key) {
+    if (pending.has(key)) {
+      if (!urls.has(key)) urls.set(key, URL.createObjectURL(pending.get(key)));
+      return Promise.resolve(urls.get(key));
+    }
+    if (saved[key]) return Promise.resolve('/voices/file/' + encodeURIComponent(saved[key]));
+    return Promise.resolve(null);
+  }
+
+  function togglePlay(key) {
+    if (!has(key)) return;
+    if (playingKey === key && !audio.paused) {
+      stopPlayback();
+      paintAll();
+      return;
+    }
+    if (recorder && recorder.state === 'recording') return;
+    urlFor(key).then(function (url) {
+      if (!url) return;
+      stopPlayback();
+      audio.src = url;
+      playingKey = key;
+      audio.play().catch(function () { playingKey = null; paintAll(); });
+      paintAll();
+    });
+  }
+
+  function stopRecording() {
+    recGen += 1;
+    if (recTimer) {
+      clearInterval(recTimer);
+      recTimer = null;
+    }
+    if (recorder && recorder.state === 'recording') recorder.stop();
+    recorder = null;
+    recKey = null;
+  }
+
+  function startRecording(key, status) {
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      status.textContent = 'Этот браузер не пишет звук';
+      return;
+    }
+    stopPlayback();
+    stopRecording();
+    var gen = recGen;
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      if (gen !== recGen) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        return;
+      }
+      var type = mimeType();
+      var rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      var chunks = [];
+      var started = Date.now();
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = function () {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        if (recTimer) {
+          clearInterval(recTimer);
+          recTimer = null;
+        }
+        var blob = new Blob(chunks, { type: rec.mimeType || type || 'audio/webm' });
+        recorder = null;
+        recKey = null;
+        if (blob.size) {
+          hold(key, blob);
+          status.textContent = 'Нажмите «Сохранить»';
+        } else paintAll();
+      };
+      recorder = rec;
+      recKey = key;
+      rec.start();
+      status.textContent = '0:00';
+      recTimer = setInterval(function () { status.textContent = clock(Date.now() - started); }, 250);
+      paintAll();
+    }).catch(function () {
+      status.textContent = 'Нет доступа к микрофону';
+    });
+  }
+
+  function button(className, label) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.textContent = label;
+    btn.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+    btn.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    return btn;
+  }
+
+  function bar(key) {
+    var root = document.createElement('div');
+    root.className = 'voice-bar';
+    var recBtn = button('voice-rec', 'Записать');
+    var playBtn = button('voice-listen', 'Слушать');
+    var saveBtn = button('voice-save', 'Сохранить');
+    var delBtn = button('voice-del', 'Удалить');
+    var status = document.createElement('span');
+    status.className = 'voice-status';
+    recBtn.title = 'Запись пока только здесь. В библиотеку она попадёт по кнопке «Сохранить»';
+    saveBtn.title = 'Положить файл в библиотеку голоса';
+    root.append(recBtn, playBtn, saveBtn, delBtn, status);
+
+    recBtn.addEventListener('click', function () {
+      if (recorder && recKey === key && recorder.state === 'recording') stopRecording();
+      else startRecording(key, status);
+    });
+    playBtn.addEventListener('click', function () { togglePlay(key); });
+    saveBtn.addEventListener('click', function () { saveToLibrary(key, status); });
+    delBtn.addEventListener('click', function () {
+      if (confirm('Удалить запись?')) {
+        forget(key);
+        status.textContent = '';
+      }
+    });
+
+    track(root, function () {
+      var recording = !!(recorder && recKey === key && recorder.state === 'recording');
+      var mine = playingKey === key && !audio.paused;
+      recBtn.textContent = recording ? 'Стоп' : (has(key) ? 'Заново' : 'Записать');
+      recBtn.classList.toggle('is-on', recording);
+      playBtn.hidden = !has(key) || recording;
+      playBtn.textContent = mine ? 'Пауза' : 'Слушать';
+      saveBtn.hidden = !pending.has(key) || recording;
+      delBtn.hidden = !has(key) || recording;
+    });
+    return root;
+  }
+
+  function play(key) {
+    var btn = button('voice-mini', '▶');
+    btn.title = 'Слушать запись';
+    btn.setAttribute('aria-label', 'Слушать запись');
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      togglePlay(key);
+    });
+    track(btn, function () {
+      var mine = playingKey === key && !audio.paused;
+      btn.hidden = !has(key);
+      btn.textContent = mine ? '❚❚' : '▶';
+      btn.title = mine ? 'Пауза' : 'Слушать запись';
+    });
+    return btn;
+  }
+
+  function stop() {
+    stopPlayback();
+    stopRecording();
+    paintAll();
+  }
+
+  inject();
+
+  function inject() {
+    var css = document.createElement('style');
+    css.textContent = [
+      '.voice-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:.7rem 0 1rem}',
+      '.voice-bar button,.voice-mini{font:600 .85rem/1 system-ui,sans-serif;padding:.45rem .85rem;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}',
+      '.voice-bar .is-on{background:#8c2f2f;color:#fff;border-color:#8c2f2f}',
+      '.voice-save{border-color:#8c2f2f;color:#8c2f2f}',
+      '.voice-status{font:500 .85rem/1 system-ui,sans-serif;opacity:.7}',
+      '.voice-mini{width:1.85rem;height:1.85rem;padding:0;display:inline-grid;place-items:center;flex:none}',
+      '.voice-mini[hidden]{display:none}',
+      '.sidebar .toc li{display:flex;align-items:center;gap:4px}',
+      '.sidebar .toc li>a{flex:1;min-width:0}',
+      '.voice-line{display:flex;align-items:center;gap:.5rem}',
+      '.voice-line a{min-width:0}',
+      'ol.toc li{grid-template-columns:2.2rem minmax(0,1fr) auto minmax(0,1fr)}',
+      'ol.toc .voice-slot{display:flex;align-items:center}',
+      '@media (max-width:680px){ol.toc li{grid-template-columns:2rem minmax(0,1fr) auto}ol.toc .en{grid-column:2}ol.toc .voice-slot{grid-column:3;grid-row:1}}'
+    ].join('');
+    document.head.appendChild(css);
+  }
+
+  window.PoemVoice = { bar: bar, play: play, stop: stop, has: has };
+})();
