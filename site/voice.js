@@ -10,6 +10,31 @@
   var recKey = null;
   var recGen = 0;
   var recTimer = null;
+  var authorPin = '';
+  // Filled after the worker is deployed. Empty means the public site only plays in this tab.
+  var PUBLIC_VOICE_SERVER = 'https://poem-voices.jfeldman777.workers.dev';
+
+  function voiceBase() {
+    var host = location.hostname;
+    if (host === '127.0.0.1' || host === 'localhost') return '';
+    return PUBLIC_VOICE_SERVER.replace(/\/$/, '');
+  }
+
+  function voiceUrl(path) {
+    var base = voiceBase();
+    return base ? base + path : path;
+  }
+
+  function askPin() {
+    if (!voiceBase()) return '';
+    if (/^\d{4}$/.test(authorPin)) return authorPin;
+    var entered = window.prompt('Код из 4 цифр, чтобы сохранить запись на сервер');
+    if (entered == null) return null;
+    entered = String(entered).trim();
+    if (!/^\d{4}$/.test(entered)) return false;
+    authorPin = entered;
+    return authorPin;
+  }
 
   audio.addEventListener('ended', function () {
     playingKey = null;
@@ -19,7 +44,8 @@
   function has(key) { return pending.has(key) || Object.prototype.hasOwnProperty.call(saved, key); }
 
   function loadLibrary() {
-    fetch('/voices/index.json', { cache: 'no-store' }).then(function (res) {
+    if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost' && !voiceBase()) return;
+    fetch(voiceUrl('/voices/index.json'), { cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error();
       return res.json();
     }).then(function (data) {
@@ -35,7 +61,7 @@
     paintAll();
   }
 
-  function forget(key) {
+  function dropLocal(key) {
     if (playingKey === key) {
       audio.pause();
       playingKey = null;
@@ -45,11 +71,34 @@
       URL.revokeObjectURL(urls.get(key));
       urls.delete(key);
     }
-    if (Object.prototype.hasOwnProperty.call(saved, key)) {
-      delete saved[key];
-      fetch('/voices/delete', { method: 'POST', headers: { 'X-Voice-Key': key } }).catch(function () {});
+  }
+
+  function forget(key) {
+    var onServer = Object.prototype.hasOwnProperty.call(saved, key);
+    if (onServer) {
+      var pin = askPin();
+      if (pin === null || pin === false) return;
+      var headers = { 'X-Voice-Key': key };
+      if (pin) headers['X-Voice-Pin'] = pin;
+      fetch(voiceUrl('/voices/delete'), { method: 'POST', headers: headers }).then(function (res) {
+        if (res.status === 401) authorPin = '';
+        if (!res.ok) return;
+        dropLocal(key);
+        delete saved[key];
+        paintAll();
+      }).catch(function () {});
+      return;
     }
+    dropLocal(key);
     paintAll();
+  }
+
+  function readFailure(res) {
+    return res.json().catch(function () { return {}; }).then(function (body) {
+      var err = new Error((body && body.error) || 'fail');
+      err.status = res.status;
+      throw err;
+    });
   }
 
   function saveToLibrary(key, status) {
@@ -58,13 +107,21 @@
       status.textContent = 'Сначала запишите';
       return;
     }
+    if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost' && !voiceBase()) {
+      status.textContent = 'Сервер записей ещё не подключён. Послушать можно, пока страница открыта.';
+      return;
+    }
+    var pin = askPin();
+    if (pin === null) return;
+    if (pin === false) {
+      status.textContent = 'Нужны 4 цифры';
+      return;
+    }
     status.textContent = 'Сохраняю…';
-    fetch('/voices/save', {
-      method: 'POST',
-      headers: { 'Content-Type': blob.type || 'audio/webm', 'X-Voice-Key': key },
-      body: blob,
-    }).then(function (res) {
-      if (!res.ok) throw new Error();
+    var headers = { 'Content-Type': blob.type || 'audio/webm', 'X-Voice-Key': key };
+    if (pin) headers['X-Voice-Pin'] = pin;
+    fetch(voiceUrl('/voices/save'), { method: 'POST', headers: headers, body: blob }).then(function (res) {
+      if (!res.ok) return readFailure(res);
       return res.json();
     }).then(function (info) {
       saved[key] = info.file;
@@ -75,8 +132,9 @@
       }
       status.textContent = 'Сохранено в библиотеку';
       paintAll();
-    }).catch(function () {
-      status.textContent = 'Не удалось записать в библиотеку';
+    }).catch(function (err) {
+      if (err && err.status === 401) authorPin = '';
+      status.textContent = (err && err.status && err.message) ? err.message : 'Не удалось записать в библиотеку';
     });
   }
 
@@ -135,7 +193,7 @@
       if (!urls.has(key)) urls.set(key, URL.createObjectURL(pending.get(key)));
       return Promise.resolve(urls.get(key));
     }
-    if (saved[key]) return Promise.resolve('/voices/file/' + encodeURIComponent(saved[key]));
+    if (saved[key]) return Promise.resolve(voiceUrl('/voices/file/' + encodeURIComponent(saved[key])));
     return Promise.resolve(null);
   }
 
