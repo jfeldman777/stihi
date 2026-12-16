@@ -97,6 +97,7 @@
   if (window.PoemVoice && PoemVoice.syncSelection) {
     selectionSync = PoemVoice.syncSelection('stihi', {
       loadLocal: () => book.slice(),
+      key: id => id,
       saveLocal: (ids) => {
         book = (Array.isArray(ids) ? ids : []).map(String).filter(id => byId.has(id));
         localStorage.setItem(BOOK_KEY, JSON.stringify(book));
@@ -515,12 +516,16 @@
       return el('label', { class: 'check' }, input, ' ' + label);
     };
 
+    const localMark = id => (selectionSync && selectionSync.isLocal(id)
+      ? el('span', { class: 'local-mark', text: 'только в браузере' })
+      : null);
     let dragFrom = null;
     const listEl = el('ol', { class: 'book-list' }, ...list.map((p, i) => el('li', { draggable: 'true', 'data-pos': i },
       el('span', { class: 'handle', title: 'Перетащите, чтобы поменять порядок', text: '⋮⋮' }),
       el('span', { class: 'num', text: i + 1 }),
         el('div', { class: 'book-item' },
           el('a', { href: '#/p/' + p.id, text: p.title }),
+          localMark(p.id),
           el('small', { class: 'muted', text: [sections[p.s].name, p.info].filter(Boolean).join(' · ') })),
         PoemVoice.play(voiceKey(p.id)),
         bookOps(i, p.id))));
@@ -557,6 +562,11 @@
 
     const empty = !list.length;
     const syncStatus = el('p', { class: 'muted' });
+    const takeBtn = el('button', {
+      class: 'secondary',
+      type: 'button',
+      onclick: () => { if (selectionSync) selectionSync.take(); },
+    }, 'Взять подборку с сервера');
     const syncBtn = el('button', {
       class: 'secondary',
       type: 'button',
@@ -572,7 +582,7 @@
       el('p', { class: 'book-stats' }, empty
         ? 'Подборка пока пуста. Откройте стихотворение или раздел и нажмите «+ В подборку».'
         : el('b', { text: poemsWord(list.length) })),
-      syncBtn,
+      el('div', { class: 'book-actions' }, takeBtn, syncBtn),
       syncStatus,
       list.length ? el('section', { class: 'book-read' },
         ...list.map((p, i) => {
@@ -599,7 +609,8 @@
               fold,
               el('h2', {},
                 el('span', { class: 'num', text: (i + 1) + '. ' }),
-                el('a', { href: '#/p/' + p.id, text: p.title })),
+                el('a', { href: '#/p/' + p.id, text: p.title }),
+                localMark(p.id)),
               bookOps(i, p.id)),
             PoemVoice.bar(voiceKey(p.id)),
             el('div', { class: 'poem-text', text: p.text }));

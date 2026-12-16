@@ -354,6 +354,7 @@
       '.voice-status{font:500 .85rem/1 system-ui,sans-serif;opacity:.7}',
       '.voice-mini{width:1.85rem;height:1.85rem;padding:0;display:inline-grid;place-items:center;flex:none}',
       '.voice-mini[hidden]{display:none}',
+      '.local-mark{font:600 .75rem/1.2 system-ui,sans-serif;margin-left:.45rem;padding:.1rem .45rem;border:1px solid currentColor;border-radius:999px;opacity:.75;white-space:nowrap}',
       '.sidebar .toc li{display:flex;align-items:center;gap:4px}',
       '.sidebar .toc li>a{flex:1;min-width:0}',
       '.voice-line{display:flex;align-items:center;gap:.5rem}',
@@ -367,18 +368,33 @@
 
   function syncSelection(name, hooks) {
     var dirtyKey = 'selection-pending:' + name;
+    var fromKey = 'selection-from-server:' + name;
     var saved = null;
     var button = null;
     var statusFn = null;
     var gen = 0;
 
+    function keyOf(item) { return hooks.key ? String(hooks.key(item)) : String(item); }
     function isDirty() {
       try { return localStorage.getItem(dirtyKey) === '1'; } catch (e) { return false; }
+    }
+    function serverKeys() {
+      try {
+        var v = JSON.parse(localStorage.getItem(fromKey) || 'null');
+        return Array.isArray(v) ? v : null;
+      } catch (e) { return null; }
+    }
+    function remember(keys) {
+      try { localStorage.setItem(fromKey, JSON.stringify(keys)); } catch (e) {}
     }
     function paintButton() {
       if (!button) return;
       var local = hooks.loadLocal() || [];
-      var offer = isDirty() || ((saved === false || saved === null) && local.length > 0);
+      var keys = serverKeys();
+      var have = {};
+      if (keys) keys.forEach(function (k) { have[k] = true; });
+      var extra = keys ? local.some(function (item) { return !have[keyOf(item)]; }) : false;
+      var offer = isDirty() || extra || ((saved === false || saved === null) && local.length > 0);
       button.hidden = !offer;
     }
     function setDirty(on) {
@@ -398,12 +414,38 @@
         return res.json();
       }).then(function (data) {
         saved = !!(data && data.saved);
-        if (saved && !isDirty() && Array.isArray(data.items)) {
-          hooks.saveLocal(data.items);
-          hooks.onChange(data.items);
-        }
         paintButton();
       }).catch(function () { paintButton(); });
+    }
+
+    function take() {
+      var host = location.hostname;
+      if (host !== '127.0.0.1' && host !== 'localhost' && !voiceBase()) {
+        say('Сервер записей ещё не подключён');
+        return Promise.resolve(false);
+      }
+      return fetch(voiceUrl('/voices/selection/' + name), { cache: 'no-store' }).then(function (res) {
+        if (!res.ok) throw new Error();
+        return res.json();
+      }).then(function (data) {
+        var serverItems = data && data.saved && Array.isArray(data.items) ? data.items : [];
+        var have = {};
+        var keys = serverItems.map(function (item) { var k = keyOf(item); have[k] = true; return k; });
+        var local = hooks.loadLocal() || [];
+        var extras = local.filter(function (item) { return !have[keyOf(item)]; });
+        saved = !!(data && data.saved);
+        remember(keys);
+        hooks.saveLocal(serverItems.concat(extras));
+        hooks.onChange(hooks.loadLocal() || []);
+        if (!saved) say(extras.length ? 'На сервере подборки ещё нет. Эти пункты только в браузере.' : 'На сервере подборки ещё нет');
+        else if (extras.length) say('С сервера взято. ' + extras.length + ' ещё только в браузере.');
+        else say('Подборка взята с сервера');
+        paintButton();
+        return true;
+      }).catch(function () {
+        say('Не удалось взять подборку с сервера');
+        return false;
+      });
     }
 
     function push(list, prompt) {
@@ -430,8 +472,10 @@
         return res.json();
       }).then(function () {
         saved = true;
+        remember(list.map(keyOf));
         if (my === gen) setDirty(false);
         say('Подборка сохранена на сервере');
+        if (hooks.onChange) hooks.onChange(hooks.loadLocal() || list);
         return true;
       }).catch(function (err) {
         if (err && err.status === 401) authorPin = '';
@@ -443,7 +487,15 @@
 
     return {
       pull: pull,
-      note: function (list) { return push(list, false); },
+      take: take,
+      isLocal: function (item) {
+        var keys = serverKeys();
+        if (!keys) return false;
+        var have = {};
+        keys.forEach(function (k) { have[k] = true; });
+        return !have[keyOf(item)];
+      },
+      note: function () { setDirty(true); return Promise.resolve(false); },
       upload: function () { return push(hooks.loadLocal() || [], true); },
       bind: function (node) { button = node; paintButton(); },
       setStatus: function (fn) { statusFn = fn; },
