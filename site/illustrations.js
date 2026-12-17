@@ -460,8 +460,9 @@
     var css = document.createElement('style');
     css.textContent = [
       '.art-box{margin:.35rem 0 1.15rem}',
-      '.art-frame{position:relative;max-width:42rem;background:#141210;border-radius:12px;overflow:hidden}',
-      '.art-frame img{display:block;width:100%;max-height:68vh;object-fit:contain;background:#141210}',
+      '.art-frame{position:relative;width:75%;max-width:31.5rem;background:#141210;border-radius:12px;overflow:hidden}',
+      '.art-frame img{display:block;width:100%;max-height:51vh;object-fit:contain;background:#141210}',
+      '@media (max-width:700px){.art-frame{width:90vw;max-width:90vw;margin-left:calc(50% - 45vw)}.art-frame img{max-height:90vh}}',
       '.art-nav{position:absolute;top:0;bottom:0;width:22%;border:0;background:linear-gradient(90deg,rgba(0,0,0,.35),transparent);color:#fff;font:400 2rem/1 Georgia,serif;cursor:pointer;text-shadow:0 1px 4px #000}',
       '.art-nav.next{right:0;left:auto;background:linear-gradient(270deg,rgba(0,0,0,.35),transparent)}',
       '.art-nav.prev{left:0;text-align:left;padding-left:.35rem}',
