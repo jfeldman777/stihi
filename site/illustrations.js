@@ -6,6 +6,9 @@
   var dbPromise = null;
   var urls = new Map();
   var watchers = new Map();
+  // Serialize IndexedDB writes so «выгрузить подборку» never races with an in-flight
+  // addFiles/fit/saveImages — otherwise later poems can still be empty when pushAll runs.
+  var pendingWrites = Promise.resolve();
 
   function voiceBase() {
     var host = location.hostname;
@@ -20,8 +23,16 @@
     var host = location.hostname;
     return host !== '127.0.0.1' && host !== 'localhost';
   }
+  function trackWrite(p) {
+    pendingWrites = Promise.all([pendingWrites, Promise.resolve(p)]).then(function () {}, function () {});
+    return p;
+  }
+  function whenWritesDone() { return pendingWrites; }
   function storeId(site, key) { return site + '\n' + key; }
   function idsOf(images) { return images.map(function (img) { return img.id; }).join(','); }
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
   function uid() {
     var bytes = new Uint8Array(8);
     crypto.getRandomValues(bytes);
@@ -130,9 +141,9 @@
 
   function saveImages(site, key, images, server) {
     var id = storeId(site, key);
-    return writeRecord({ id: id, images: images, server: server == null ? null : server }).then(function () {
+    return trackWrite(writeRecord({ id: id, images: images, server: server == null ? null : server }).then(function () {
       notify(id);
-    });
+    }));
   }
 
   function addFiles(site, key, fileList) {
@@ -144,7 +155,7 @@
       return Promise.resolve();
     }
     var id = storeId(site, key);
-    return readRecord(id).then(function (rec) {
+    return trackWrite(readRecord(id).then(function (rec) {
       var images = rec && rec.images ? rec.images.slice() : [];
       var server = rec && typeof rec.server === 'string' ? rec.server : null;
       var room = MAX - images.length;
@@ -153,7 +164,11 @@
       var queue = incoming.slice(0, room);
       if (incoming.length > room) alert('К одному стихотворению можно приложить не больше ' + MAX + ' картинок');
       function next() {
-        if (!queue.length) return saveImages(site, key, images, server);
+        if (!queue.length) {
+          return writeRecord({ id: id, images: images, server: server == null ? null : server }).then(function () {
+            notify(id);
+          });
+        }
         return fit(queue.shift()).then(function (packed) {
           images.push({ id: uid(), type: packed.type, blob: packed.blob });
           return next();
@@ -167,7 +182,7 @@
       });
     }).catch(function () {
       alert('Не удалось сохранить картинки в этом браузере');
-    });
+    }));
   }
 
   function button(cls, text, label) {
@@ -376,22 +391,43 @@
     });
   }
 
+  function postArtOnce(site, key, files, pin) {
+    var headers = { 'Content-Type': 'application/json', 'X-Voice-Key': String(key) };
+    if (pin) headers['X-Voice-Pin'] = pin;
+    return fetch(voiceUrl('/voices/art/' + site), {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify({ key: key, files: files }),
+    }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok) return false;
+        if (data && data.error) return false;
+        return true;
+      });
+    });
+  }
+
   function postArt(site, key, images) {
     var pin = window.PoemVoice && PoemVoice.pinHeader ? PoemVoice.pinHeader() : '';
     if (remote() && !/^\d{4}$/.test(pin)) return Promise.resolve(false);
     return Promise.all(images.map(function (img) {
+      if (!img || !img.blob) return Promise.reject(new Error('blob'));
       return blobToB64(img.blob).then(function (data) {
         return { id: img.id, type: img.type, data: data };
       });
     })).then(function (files) {
-      var headers = { 'Content-Type': 'application/json' };
-      if (pin) headers['X-Voice-Pin'] = pin;
-      return fetch(voiceUrl('/voices/art/' + site), {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({ key: key, files: files }),
-      }).then(function (res) { return !!res.ok; }).catch(function () { return false; });
-    });
+      function attempt(left) {
+        return postArtOnce(site, key, files, pin).then(function (ok) {
+          if (ok) return true;
+          if (left <= 0) return false;
+          return sleep(400 * (3 - left)).then(function () { return attempt(left - 1); });
+        }).catch(function () {
+          if (left <= 0) return false;
+          return sleep(400 * (3 - left)).then(function () { return attempt(left - 1); });
+        });
+      }
+      return attempt(2);
+    }).catch(function () { return false; });
   }
 
   function pushAll(site, list, keyOf) {
@@ -400,23 +436,25 @@
       var key = keyOf(item);
       if (key) keys.push(String(key));
     });
-    return keys.reduce(function (chain, key) {
-      return chain.then(function (stat) {
-        return readRecord(storeId(site, key)).then(function (rec) {
-          var images = rec && rec.images ? rec.images : [];
-          var server = rec && typeof rec.server === 'string' ? rec.server : null;
-          if (!images.length && (server == null || server === '')) return stat;
-          stat.need++;
-          return postArt(site, key, images).then(function (ok) {
-            if (!ok) { stat.fail++; return stat; }
-            return saveImages(site, key, images, idsOf(images)).then(function () {
-              stat.ok++;
-              return stat;
+    return whenWritesDone().then(function () {
+      return keys.reduce(function (chain, key) {
+        return chain.then(function (stat) {
+          return readRecord(storeId(site, key)).then(function (rec) {
+            var images = rec && Array.isArray(rec.images) ? rec.images : [];
+            var server = rec && typeof rec.server === 'string' ? rec.server : null;
+            if (!images.length && (server == null || server === '')) return stat;
+            stat.need++;
+            return postArt(site, key, images).then(function (ok) {
+              if (!ok) { stat.fail++; return stat; }
+              return saveImages(site, key, images, idsOf(images)).then(function () {
+                stat.ok++;
+                return stat;
+              });
             });
-          });
-        }).catch(function () { stat.need++; stat.fail++; return stat; });
-      });
-    }, Promise.resolve({ need: 0, ok: 0, fail: 0 })).then(function (stat) {
+          }).catch(function () { stat.need++; stat.fail++; return stat; });
+        });
+      }, Promise.resolve({ need: 0, ok: 0, fail: 0 }));
+    }).then(function (stat) {
       if (!stat.need) return '';
       if (!stat.fail) return 'Картинки тоже на сервере';
       if (!stat.ok) return 'Картинки остались в этом браузере';
@@ -451,9 +489,11 @@
       var key = keyOf(item);
       if (key) keys.push(String(key));
     });
-    return keys.reduce(function (chain, key) {
-      return chain.then(function () { return pullOne(site, key); });
-    }, Promise.resolve());
+    return whenWritesDone().then(function () {
+      return keys.reduce(function (chain, key) {
+        return chain.then(function () { return pullOne(site, key); });
+      }, Promise.resolve());
+    });
   }
 
   function inject() {
