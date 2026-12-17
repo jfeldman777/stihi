@@ -436,12 +436,15 @@
         saved = !!(data && data.saved);
         remember(keys);
         hooks.saveLocal(serverItems.concat(extras));
-        hooks.onChange(hooks.loadLocal() || []);
-        if (!saved) say(extras.length ? 'На сервере подборки ещё нет. Эти пункты только в браузере.' : 'На сервере подборки ещё нет');
-        else if (extras.length) say('С сервера взято. ' + extras.length + ' ещё только в браузере.');
-        else say('Подборка взята с сервера');
-        paintButton();
-        return true;
+        var art = (window.PoemArt && PoemArt.pullAll) ? PoemArt.pullAll(name, serverItems, keyOf) : Promise.resolve();
+        return art.then(function () {
+          hooks.onChange(hooks.loadLocal() || []);
+          if (!saved) say(extras.length ? 'На сервере подборки ещё нет. Эти пункты только в браузере.' : 'На сервере подборки ещё нет');
+          else if (extras.length) say('С сервера взято. ' + extras.length + ' ещё только в браузере.');
+          else say('Подборка взята с сервера');
+          paintButton();
+          return true;
+        });
       }).catch(function () {
         say('Не удалось взять подборку с сервера');
         return false;
@@ -471,12 +474,15 @@
         if (!res.ok) return readFailure(res);
         return res.json();
       }).then(function () {
-        saved = true;
-        remember(list.map(keyOf));
-        if (my === gen) setDirty(false);
-        say('Подборка сохранена на сервере');
-        if (hooks.onChange) hooks.onChange(hooks.loadLocal() || list);
-        return true;
+        var art = (window.PoemArt && PoemArt.pushAll) ? PoemArt.pushAll(name, list, keyOf) : Promise.resolve('');
+        return art.then(function (artNote) {
+          saved = true;
+          remember(list.map(keyOf));
+          if (my === gen) setDirty(false);
+          say('Подборка сохранена на сервере' + (artNote ? '. ' + artNote : ''));
+          if (hooks.onChange) hooks.onChange(hooks.loadLocal() || list);
+          return true;
+        });
       }).catch(function (err) {
         if (err && err.status === 401) authorPin = '';
         if (my === gen) setDirty(true);
@@ -502,5 +508,9 @@
     };
   }
 
-  window.PoemVoice = { bar: bar, play: play, stop: stop, has: has, syncSelection: syncSelection };
+  function pinHeader() {
+    return /^\d{4}$/.test(authorPin) ? authorPin : '';
+  }
+
+  window.PoemVoice = { bar: bar, play: play, stop: stop, has: has, syncSelection: syncSelection, pinHeader: pinHeader };
 })();

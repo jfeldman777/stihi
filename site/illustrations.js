@@ -1,0 +1,485 @@
+/* Pictures for a poem: one image, or several as a slideshow. Kept in this browser, sent with the selection. */
+(function () {
+  var MAX = 12;
+  var EDGE = 1600;
+  var PUBLIC_VOICE_SERVER = 'https://poem-voices.jfeldman777.workers.dev';
+  var dbPromise = null;
+  var urls = new Map();
+  var watchers = new Map();
+
+  function voiceBase() {
+    var host = location.hostname;
+    if (host === '127.0.0.1' || host === 'localhost') return '';
+    return PUBLIC_VOICE_SERVER.replace(/\/$/, '');
+  }
+  function voiceUrl(path) {
+    var base = voiceBase();
+    return base ? base + path : path;
+  }
+  function remote() {
+    var host = location.hostname;
+    return host !== '127.0.0.1' && host !== 'localhost';
+  }
+  function storeId(site, key) { return site + '\n' + key; }
+  function idsOf(images) { return images.map(function (img) { return img.id; }).join(','); }
+  function uid() {
+    var bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+    return out;
+  }
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise(function (resolve, reject) {
+      if (!window.indexedDB) { reject(new Error('no idb')); return; }
+      var req = indexedDB.open('poem-art', 1);
+      req.onupgradeneeded = function () {
+        if (!req.result.objectStoreNames.contains('poems')) req.result.createObjectStore('poems', { keyPath: 'id' });
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { dbPromise = null; reject(req.error); };
+    });
+    return dbPromise;
+  }
+  function readRecord(id) {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var req = db.transaction('poems', 'readonly').objectStore('poems').get(id);
+        req.onsuccess = function () { resolve(req.result || null); };
+        req.onerror = function () { reject(req.error); };
+      });
+    });
+  }
+  function writeRecord(rec) {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction('poems', 'readwrite');
+        tx.objectStore('poems').put(rec);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    });
+  }
+  function watch(id, fn) {
+    var set = watchers.get(id);
+    if (!set) { set = new Set(); watchers.set(id, set); }
+    set.add(fn);
+    return function () { set.delete(fn); };
+  }
+  function notify(id) {
+    var set = watchers.get(id);
+    if (!set) return;
+    Array.from(set).forEach(function (fn) { fn(); });
+  }
+  function urlFor(img) {
+    var hit = urls.get(img.id);
+    if (hit) return hit;
+    var url = URL.createObjectURL(img.blob);
+    urls.set(img.id, url);
+    return url;
+  }
+  function forget(id) {
+    var url = urls.get(id);
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    urls.delete(id);
+  }
+
+  function decode(file) {
+    if (window.createImageBitmap) {
+      return createImageBitmap(file).catch(function () { return decodeImg(file); });
+    }
+    return decodeImg(file);
+  }
+  function decodeImg(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+  function fit(file) {
+    if (!file || String(file.type || '').indexOf('image/') !== 0) return Promise.reject(new Error('type'));
+    if (file.type === 'image/gif' && file.size <= 1500000) return Promise.resolve({ blob: file, type: 'image/gif' });
+    return decode(file).then(function (bmp) {
+      var w = bmp.width || bmp.naturalWidth;
+      var h = bmp.height || bmp.naturalHeight;
+      var scale = Math.min(1, EDGE / Math.max(w, h));
+      w = Math.max(1, Math.round(w * scale));
+      h = Math.max(1, Math.round(h * scale));
+      var canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(bmp, 0, 0, w, h);
+      if (bmp.close) bmp.close();
+      return new Promise(function (resolve, reject) {
+        canvas.toBlob(function (blob) {
+          if (!blob) reject(new Error('blob'));
+          else resolve({ blob: blob, type: 'image/jpeg' });
+        }, 'image/jpeg', 0.82);
+      });
+    });
+  }
+
+  function saveImages(site, key, images, server) {
+    var id = storeId(site, key);
+    return writeRecord({ id: id, images: images, server: server == null ? null : server }).then(function () {
+      notify(id);
+    });
+  }
+
+  function addFiles(site, key, fileList) {
+    var incoming = Array.prototype.filter.call(fileList || [], function (file) {
+      return file && String(file.type || '').indexOf('image/') === 0;
+    });
+    if (!incoming.length) {
+      if (fileList && fileList.length) alert('Нужны файлы картинок');
+      return Promise.resolve();
+    }
+    var id = storeId(site, key);
+    return readRecord(id).then(function (rec) {
+      var images = rec && rec.images ? rec.images.slice() : [];
+      var server = rec && typeof rec.server === 'string' ? rec.server : null;
+      var room = MAX - images.length;
+      if (room <= 0) { alert('К одному стихотворению можно приложить не больше ' + MAX + ' картинок'); return; }
+      var skipped = 0;
+      var queue = incoming.slice(0, room);
+      if (incoming.length > room) alert('К одному стихотворению можно приложить не больше ' + MAX + ' картинок');
+      function next() {
+        if (!queue.length) return saveImages(site, key, images, server);
+        return fit(queue.shift()).then(function (packed) {
+          images.push({ id: uid(), type: packed.type, blob: packed.blob });
+          return next();
+        }).catch(function () {
+          skipped++;
+          return next();
+        });
+      }
+      return next().then(function () {
+        if (skipped) alert(skipped === 1 ? 'Одну картинку не удалось открыть' : 'Некоторые картинки не удалось открыть');
+      });
+    }).catch(function () {
+      alert('Не удалось сохранить картинки в этом браузере');
+    });
+  }
+
+  function button(cls, text, label) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = text;
+    if (label) b.setAttribute('aria-label', label);
+    return b;
+  }
+
+  function paint(root, site, key, rec) {
+    if (root._timer) { clearInterval(root._timer); root._timer = null; }
+    var images = rec && rec.images ? rec.images : [];
+    var server = rec && typeof rec.server === 'string' ? rec.server : null;
+    var pending = images.length ? (server == null || server !== idsOf(images)) : (server != null && server !== '');
+    var index = images.length ? Math.min(root._i || 0, images.length - 1) : 0;
+    var show = function () {};
+    root._i = index;
+    root.textContent = '';
+
+    if (images.length) {
+      var frame = document.createElement('div');
+      frame.className = 'art-frame';
+      frame.tabIndex = 0;
+      frame.setAttribute('role', 'group');
+      frame.setAttribute('aria-label', 'Иллюстрации');
+      var img = document.createElement('img');
+      img.alt = 'Иллюстрация' + (images.length > 1 ? ', ' + (index + 1) + ' из ' + images.length : '');
+      img.src = urlFor(images[index]);
+      frame.appendChild(img);
+      var count = null;
+      var thumbs = [];
+      show = function (n) {
+        if (!images.length) return;
+        index = (n + images.length) % images.length;
+        root._i = index;
+        img.src = urlFor(images[index]);
+        img.alt = images.length > 1 ? 'Иллюстрация, ' + (index + 1) + ' из ' + images.length : 'Иллюстрация';
+        if (count) count.textContent = (index + 1) + ' из ' + images.length;
+        thumbs.forEach(function (thumb, i) { thumb.classList.toggle('is-on', i === index); });
+      }
+      if (images.length > 1) {
+        var prev = button('art-nav prev', '‹', 'Предыдущая картинка');
+        var next = button('art-nav next', '›', 'Следующая картинка');
+        prev.addEventListener('click', function () { root._play = false; show(index - 1); syncPlay(); });
+        next.addEventListener('click', function () { root._play = false; show(index + 1); syncPlay(); });
+        img.addEventListener('click', function () { show(index + 1); });
+        frame.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowLeft') { e.preventDefault(); root._play = false; show(index - 1); syncPlay(); }
+          if (e.key === 'ArrowRight') { e.preventDefault(); root._play = false; show(index + 1); syncPlay(); }
+        });
+        count = document.createElement('span');
+        count.className = 'art-count';
+        count.textContent = (index + 1) + ' из ' + images.length;
+        frame.appendChild(prev);
+        frame.appendChild(next);
+        frame.appendChild(count);
+      }
+      root.appendChild(frame);
+    }
+
+    var tools = document.createElement('div');
+    tools.className = 'art-tools';
+    var add = button('art-add', images.length ? 'Ещё картинка' : 'Картинки', images.length ? 'Добавить ещё картинку' : 'Добавить картинки: одну или несколько. В подборке они сменяют друг друга');
+    add.title = add.getAttribute('aria-label');
+    var input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.multiple = true;
+    input.hidden = true;
+    add.addEventListener('click', function () { input.click(); });
+    input.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(input.files || []);
+      input.value = '';
+      addFiles(site, key, files);
+    });
+    tools.appendChild(add);
+    tools.appendChild(input);
+    var playBtn = null;
+    if (images.length > 1) {
+      playBtn = button('art-add', root._play ? 'Стоп' : 'Показ', root._play ? 'Остановить показ' : 'Показать картинки по очереди');
+      playBtn.addEventListener('click', function () {
+        root._play = !root._play;
+        syncPlay();
+      });
+      tools.appendChild(playBtn);
+    }
+    root.appendChild(tools);
+
+    if (images.length) {
+      var strip = document.createElement('div');
+      strip.className = 'art-thumbs';
+      images.forEach(function (image, i) {
+        var thumb = document.createElement('div');
+        thumb.className = 'art-thumb' + (i === index ? ' is-on' : '');
+        thumb.draggable = true;
+        thumb.title = 'Перетащите, чтобы поменять порядок';
+        var pic = document.createElement('img');
+        pic.alt = '';
+        pic.src = urlFor(image);
+        var remove = button('art-x', '×', 'Убрать картинку');
+        remove.addEventListener('click', function (e) {
+          e.stopPropagation();
+          forget(image.id);
+          var next = images.filter(function (item) { return item.id !== image.id; });
+          if (root._i >= next.length) root._i = Math.max(0, next.length - 1);
+          saveImages(site, key, next, server);
+        });
+        thumb.addEventListener('click', function () { root._i = i; root._play = false; paint(root, site, key, rec); });
+        thumb.addEventListener('dragstart', function (e) {
+          root._drag = image.id;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', image.id);
+        });
+        thumb.addEventListener('dragover', function (e) { e.preventDefault(); });
+        thumb.addEventListener('drop', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          var from = root._drag;
+          if (!from || from === image.id) return;
+          var next = images.slice();
+          var a = next.findIndex(function (item) { return item.id === from; });
+          var b = next.findIndex(function (item) { return item.id === image.id; });
+          if (a < 0 || b < 0) return;
+          next.splice(b, 0, next.splice(a, 1)[0]);
+          root._i = b;
+          saveImages(site, key, next, server);
+        });
+        thumb.appendChild(pic);
+        thumb.appendChild(remove);
+        strip.appendChild(thumb);
+        thumbs.push(thumb);
+      });
+      root.appendChild(strip);
+    }
+
+    if (images.length && pending) {
+      var note = document.createElement('p');
+      note.className = 'art-note';
+      note.textContent = 'Картинки пока только в этом браузере — выгрузите подборку на сервер.';
+      root.appendChild(note);
+    }
+
+    function syncPlay() {
+      if (root._timer) { clearInterval(root._timer); root._timer = null; }
+      if (playBtn) {
+        playBtn.textContent = root._play ? 'Стоп' : 'Показ';
+        playBtn.setAttribute('aria-label', root._play ? 'Остановить показ' : 'Показать картинки по очереди');
+      }
+      if (!root._play || images.length < 2) return;
+      root._timer = setInterval(function () {
+        if (!root.isConnected) { clearInterval(root._timer); root._timer = null; return; }
+        show(index + 1);
+      }, 4000);
+    }
+    syncPlay();
+  }
+
+  function mount(site, key) {
+    var id = storeId(site, key);
+    var root = document.createElement('div');
+    root.className = 'art-box';
+    var seen = false;
+    function draw() {
+      if (root.isConnected) seen = true;
+      else if (seen) {
+        if (root._timer) clearInterval(root._timer);
+        var set = watchers.get(id);
+        if (set) set.delete(draw);
+        return;
+      }
+      readRecord(id).then(function (rec) {
+        if (seen && !root.isConnected) return;
+        paint(root, site, key, rec);
+      }).catch(function () { paint(root, site, key, null); });
+    }
+    root.addEventListener('dragover', function (e) {
+      if (!e.dataTransfer) return;
+      e.preventDefault();
+    });
+    root.addEventListener('drop', function (e) {
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      var image = Array.prototype.some.call(e.dataTransfer.files, function (file) {
+        return String(file.type || '').indexOf('image/') === 0;
+      });
+      if (!image) return;
+      e.preventDefault();
+      addFiles(site, key, e.dataTransfer.files);
+    });
+    watch(id, draw);
+    draw();
+    return root;
+  }
+
+  function blobToB64(blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var text = String(reader.result || '');
+        var cut = text.indexOf(',');
+        resolve(cut >= 0 ? text.slice(cut + 1) : text);
+      };
+      reader.onerror = function () { reject(reader.error); };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function postArt(site, key, images) {
+    var pin = window.PoemVoice && PoemVoice.pinHeader ? PoemVoice.pinHeader() : '';
+    if (remote() && !/^\d{4}$/.test(pin)) return Promise.resolve(false);
+    return Promise.all(images.map(function (img) {
+      return blobToB64(img.blob).then(function (data) {
+        return { id: img.id, type: img.type, data: data };
+      });
+    })).then(function (files) {
+      var headers = { 'Content-Type': 'application/json' };
+      if (pin) headers['X-Voice-Pin'] = pin;
+      return fetch(voiceUrl('/voices/art/' + site), {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({ key: key, files: files }),
+      }).then(function (res) { return !!res.ok; }).catch(function () { return false; });
+    });
+  }
+
+  function pushAll(site, list, keyOf) {
+    var keys = [];
+    (list || []).forEach(function (item) {
+      var key = keyOf(item);
+      if (key) keys.push(String(key));
+    });
+    return keys.reduce(function (chain, key) {
+      return chain.then(function (stat) {
+        return readRecord(storeId(site, key)).then(function (rec) {
+          var images = rec && rec.images ? rec.images : [];
+          var server = rec && typeof rec.server === 'string' ? rec.server : null;
+          if (!images.length && (server == null || server === '')) return stat;
+          stat.need++;
+          return postArt(site, key, images).then(function (ok) {
+            if (!ok) { stat.fail++; return stat; }
+            return saveImages(site, key, images, idsOf(images)).then(function () {
+              stat.ok++;
+              return stat;
+            });
+          });
+        }).catch(function () { stat.need++; stat.fail++; return stat; });
+      });
+    }, Promise.resolve({ need: 0, ok: 0, fail: 0 })).then(function (stat) {
+      if (!stat.need) return '';
+      if (!stat.fail) return 'Картинки тоже на сервере';
+      if (!stat.ok) return 'Картинки остались в этом браузере';
+      return 'Часть картинок осталась в этом браузере';
+    }).catch(function () { return 'Картинки остались в этом браузере'; });
+  }
+
+  function pullOne(site, key) {
+    return fetch(voiceUrl('/voices/art/' + site + '?key=' + encodeURIComponent(key)), { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error();
+      return res.json();
+    }).then(function (data) {
+      if (!data || !data.saved || !Array.isArray(data.files)) return;
+      return Promise.all(data.files.map(function (file) {
+        if (!file || !file.id) return null;
+        return fetch(voiceUrl('/voices/art-file/' + site + '?key=' + encodeURIComponent(key) + '&id=' + encodeURIComponent(file.id)), { cache: 'no-store' }).then(function (res) {
+          if (!res.ok) throw new Error();
+          return res.blob();
+        }).then(function (blob) {
+          return { id: file.id, type: file.type || blob.type || 'image/jpeg', blob: blob };
+        });
+      })).then(function (images) {
+        images = images.filter(Boolean);
+        return saveImages(site, key, images, idsOf(images));
+      });
+    }).catch(function () {});
+  }
+
+  function pullAll(site, list, keyOf) {
+    var keys = [];
+    (list || []).forEach(function (item) {
+      var key = keyOf(item);
+      if (key) keys.push(String(key));
+    });
+    return keys.reduce(function (chain, key) {
+      return chain.then(function () { return pullOne(site, key); });
+    }, Promise.resolve());
+  }
+
+  function inject() {
+    var css = document.createElement('style');
+    css.textContent = [
+      '.art-box{margin:.35rem 0 1.15rem}',
+      '.art-frame{position:relative;max-width:42rem;background:#141210;border-radius:12px;overflow:hidden}',
+      '.art-frame img{display:block;width:100%;max-height:68vh;object-fit:contain;background:#141210}',
+      '.art-nav{position:absolute;top:0;bottom:0;width:22%;border:0;background:linear-gradient(90deg,rgba(0,0,0,.35),transparent);color:#fff;font:400 2rem/1 Georgia,serif;cursor:pointer;text-shadow:0 1px 4px #000}',
+      '.art-nav.next{right:0;left:auto;background:linear-gradient(270deg,rgba(0,0,0,.35),transparent)}',
+      '.art-nav.prev{left:0;text-align:left;padding-left:.35rem}',
+      '.art-nav.next{text-align:right;padding-right:.35rem}',
+      '.art-count{position:absolute;left:50%;bottom:.55rem;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#fff;border-radius:999px;padding:.18rem .6rem;font:600 .75rem/1.3 system-ui,sans-serif}',
+      '.art-tools{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.55rem}',
+      '.art-add{font:600 .85rem/1 system-ui,sans-serif;padding:.45rem .85rem;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}',
+      '.art-thumbs{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.55rem}',
+      '.art-thumb{position:relative;width:4.5rem;height:4.5rem;border-radius:8px;overflow:hidden;border:2px solid transparent;cursor:grab;background:#141210}',
+      '.art-thumb.is-on{border-color:#a68456}',
+      '.art-thumb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}',
+      '.art-x{position:absolute;top:2px;right:2px;width:1.25rem;height:1.25rem;padding:0;border:0;border-radius:999px;background:rgba(0,0,0,.7);color:#fff;cursor:pointer;line-height:1.25rem;font-size:.9rem}',
+      '.art-note{margin:.4rem 0 0;font:.8rem/1.35 system-ui,sans-serif;opacity:.72}',
+      '.sel-poem.folded .art-box,.book-poem.folded .art-box{display:none}'
+    ].join('');
+    document.head.appendChild(css);
+  }
+
+  inject();
+  window.PoemArt = { mount: mount, pushAll: pushAll, pullAll: pullAll };
+})();

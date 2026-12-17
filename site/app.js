@@ -335,6 +335,7 @@
           el('span', { class: 'num', text: '№ ' + p.id })),
         el('h1', { text: p.title }),
         PoemVoice.bar(voiceKey(p.id)),
+        window.PoemArt ? PoemArt.mount('stihi', p.id) : null,
         el('div', { class: 'poem-text', text: p.text }),
         el('div', { class: 'poem-foot' },
           el('p', { class: 'meta' },
@@ -604,7 +605,7 @@
               fold.textContent = now ? '▸' : '▾';
             },
           }, folded ? '▸' : '▾');
-          article.append(
+          article.append(...[
             el('div', { class: 'book-poem-head' },
               fold,
               el('h2', {},
@@ -613,7 +614,9 @@
                 localMark(p.id)),
               bookOps(i, p.id)),
             PoemVoice.bar(voiceKey(p.id)),
-            el('div', { class: 'poem-text', text: p.text }));
+            window.PoemArt ? PoemArt.mount('stihi', p.id) : null,
+            el('div', { class: 'poem-text', text: p.text }),
+          ].filter(Boolean));
           return article;
         })) : null,
       list.length ? el('div', { class: 'book-toolbar' },
