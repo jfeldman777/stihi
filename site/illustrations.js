@@ -139,10 +139,17 @@
     });
   }
 
+  function markSelectionDirty(site) {
+    var sync = window.PoemVoice && PoemVoice.selectionFor ? PoemVoice.selectionFor(site) : null;
+    if (sync && sync.note) sync.note();
+  }
+
   function saveImages(site, key, images, server) {
     var id = storeId(site, key);
-    return trackWrite(writeRecord({ id: id, images: images, server: server == null ? null : server }).then(function () {
+    var marker = server == null ? null : server;
+    return trackWrite(writeRecord({ id: id, images: images, server: marker }).then(function () {
       notify(id);
+      if (images.length && (marker == null || marker !== idsOf(images))) markSelectionDirty(site);
     }));
   }
 
@@ -167,6 +174,7 @@
         if (!queue.length) {
           return writeRecord({ id: id, images: images, server: server == null ? null : server }).then(function () {
             notify(id);
+            markSelectionDirty(site);
           });
         }
         return fit(queue.shift()).then(function (packed) {
@@ -383,9 +391,19 @@
     }
 
     if (images.length && pending) {
-      var note = document.createElement('p');
+      var note = document.createElement('div');
       note.className = 'art-note';
-      note.textContent = 'Картинки пока только в этом браузере — выгрузите подборку на сервер.';
+      var line = document.createElement('p');
+      line.textContent = 'Картинки пока только в этом браузере.';
+      note.appendChild(line);
+      var upload = button('art-add art-upload', 'Выгрузить подборку на сервер', 'Сохранить подборку и картинки на сервере');
+      upload.title = upload.getAttribute('aria-label');
+      upload.addEventListener('click', function () {
+        var sync = window.PoemVoice && PoemVoice.selectionFor ? PoemVoice.selectionFor(site) : null;
+        if (sync && sync.upload) sync.upload();
+        else alert('Откройте страницу подборки и нажмите «Выгрузить подборку на сервер».');
+      });
+      note.appendChild(upload);
       root.appendChild(note);
     }
 
@@ -591,7 +609,9 @@
       '.art-thumb.is-on{border-color:#a68456}',
       '.art-thumb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}',
       '.art-x{position:absolute;top:2px;right:2px;width:1.25rem;height:1.25rem;padding:0;border:0;border-radius:999px;background:rgba(0,0,0,.7);color:#fff;cursor:pointer;line-height:1.25rem;font-size:.9rem}',
-      '.art-note{margin:.4rem 0 0;font:.8rem/1.35 system-ui,sans-serif;opacity:.72}',
+      '.art-note{margin:.4rem 0 0;font:.8rem/1.35 system-ui,sans-serif;opacity:.9}',
+      '.art-note p{margin:0 0 .45rem;opacity:.72}',
+      '.art-note .art-upload{display:inline-block}',
       '.sel-poem.folded .art-box,.book-poem.folded .art-box{display:none}'
     ].join('');
     document.head.appendChild(css);

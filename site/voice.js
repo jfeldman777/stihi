@@ -366,6 +366,8 @@
     document.head.appendChild(css);
   }
 
+  var selections = {};
+
   function syncSelection(name, hooks) {
     var dirtyKey = 'selection-pending:' + name;
     var fromKey = 'selection-from-server:' + name;
@@ -491,7 +493,7 @@
       });
     }
 
-    return {
+    var api = {
       pull: pull,
       take: take,
       isLocal: function (item) {
@@ -506,11 +508,25 @@
       bind: function (node) { button = node; paintButton(); },
       setStatus: function (fn) { statusFn = fn; },
     };
+    selections[name] = api;
+    return api;
+  }
+
+  function selectionFor(name) {
+    return selections[name] || null;
   }
 
   function pinHeader() {
     return /^\d{4}$/.test(authorPin) ? authorPin : '';
   }
 
-  window.PoemVoice = { bar: bar, play: play, stop: stop, has: has, syncSelection: syncSelection, pinHeader: pinHeader };
+  window.PoemVoice = {
+    bar: bar,
+    play: play,
+    stop: stop,
+    has: has,
+    syncSelection: syncSelection,
+    selectionFor: selectionFor,
+    pinHeader: pinHeader,
+  };
 })();
