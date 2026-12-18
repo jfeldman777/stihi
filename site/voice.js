@@ -11,6 +11,9 @@
   var recGen = 0;
   var recTimer = null;
   var authorPin = '';
+  // Measured lengths in seconds, keyed like voice files (s:0096).
+  var durations = {};
+  var measuring = {};
   // Filled after the worker is deployed. Empty means the public site only plays in this tab.
   var PUBLIC_VOICE_SERVER = 'https://poem-voices.jfeldman777.workers.dev';
 
@@ -54,10 +57,16 @@
     }).catch(function () {});
   }
 
+  function clearDuration(key) {
+    delete durations[key];
+    delete measuring[key];
+  }
+
   function hold(key, blob) {
     if (urls.has(key)) URL.revokeObjectURL(urls.get(key));
     urls.set(key, URL.createObjectURL(blob));
     pending.set(key, blob);
+    clearDuration(key);
     paintAll();
   }
 
@@ -71,6 +80,7 @@
       URL.revokeObjectURL(urls.get(key));
       urls.delete(key);
     }
+    clearDuration(key);
   }
 
   function forget(key) {
@@ -180,7 +190,113 @@
 
   function clock(ms) {
     var s = Math.floor(ms / 1000);
+    return formatSeconds(s);
+  }
+
+  function formatSeconds(sec) {
+    var s = Math.max(0, Math.floor(sec + 1e-6));
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function usableDuration(value) {
+    return typeof value === 'number' && isFinite(value) && value > 0 ? value : null;
+  }
+
+  function decodeBlobDuration(blob) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || !blob) return Promise.resolve(null);
+    var ctx = new AC();
+    return blob.arrayBuffer().then(function (buf) {
+      return ctx.decodeAudioData(buf.slice(0));
+    }).then(function (decoded) {
+      var sec = usableDuration(decoded.duration);
+      return ctx.close().catch(function () {}).then(function () { return sec; });
+    }).catch(function () {
+      try { ctx.close(); } catch (e) {}
+      return null;
+    });
+  }
+
+  function elementDuration(url) {
+    return new Promise(function (resolve) {
+      var probe = document.createElement('audio');
+      probe.preload = 'metadata';
+      var settled = false;
+      function finish(sec) {
+        if (settled) return;
+        settled = true;
+        probe.removeAttribute('src');
+        try { probe.load(); } catch (e) {}
+        resolve(usableDuration(sec));
+      }
+      function tryFinish() {
+        var sec = usableDuration(probe.duration);
+        if (sec) finish(sec);
+      }
+      probe.addEventListener('loadedmetadata', function () {
+        if (usableDuration(probe.duration)) {
+          finish(probe.duration);
+          return;
+        }
+        // WebM/Opus often reports Infinity until a far seek forces the real length.
+        try { probe.currentTime = 1e101; } catch (e) {}
+      });
+      probe.addEventListener('durationchange', tryFinish);
+      probe.addEventListener('timeupdate', tryFinish);
+      probe.addEventListener('seeked', tryFinish);
+      probe.addEventListener('error', function () { finish(null); });
+      setTimeout(function () { finish(null); }, 8000);
+      probe.src = url;
+    });
+  }
+
+  function measureDuration(key) {
+    if (!has(key)) return Promise.resolve(null);
+    if (usableDuration(durations[key])) return Promise.resolve(durations[key]);
+    if (measuring[key]) return measuring[key];
+    measuring[key] = urlFor(key).then(function (url) {
+      if (!url) return null;
+      var blob = pending.get(key) || null;
+      return elementDuration(url).then(function (sec) {
+        if (sec) return sec;
+        return blob ? decodeBlobDuration(blob) : null;
+      });
+    }).then(function (sec) {
+      delete measuring[key];
+      if (sec && has(key)) {
+        durations[key] = sec;
+        paintAll();
+      }
+      return sec;
+    }).catch(function () {
+      delete measuring[key];
+      return null;
+    });
+    return measuring[key];
+  }
+
+  // Span with «(M:SS)» next to a title when this key has a recording.
+  function durationMark(key) {
+    var span = document.createElement('span');
+    span.className = 'voice-dur';
+    span.hidden = true;
+    track(span, function () {
+      if (!has(key)) {
+        span.hidden = true;
+        span.textContent = '';
+        return;
+      }
+      var sec = usableDuration(durations[key]);
+      if (sec) {
+        span.textContent = '(' + formatSeconds(sec) + ')';
+        span.hidden = false;
+        return;
+      }
+      span.hidden = true;
+      span.textContent = '';
+      measureDuration(key);
+    });
+    return span;
   }
 
   function stopPlayback() {
@@ -354,6 +470,10 @@
       '.voice-status{font:500 .85rem/1 system-ui,sans-serif;opacity:.7}',
       '.voice-mini{width:1.85rem;height:1.85rem;padding:0;display:inline-grid;place-items:center;flex:none}',
       '.voice-mini[hidden]{display:none}',
+      '.voice-dur{font:500 .9em/1.2 system-ui,sans-serif;opacity:.7;white-space:nowrap;margin-left:.35rem}',
+      '.voice-dur[hidden]{display:none}',
+      '.book-title-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .15rem;min-width:0}',
+      '.book-title-line>a{min-width:0}',
       '.local-mark{font:600 .75rem/1.2 system-ui,sans-serif;margin-left:.45rem;padding:.1rem .45rem;border:1px solid currentColor;border-radius:999px;opacity:.75;white-space:nowrap}',
       '.sidebar .toc li{display:flex;align-items:center;gap:4px}',
       '.sidebar .toc li>a{flex:1;min-width:0}',
@@ -541,6 +661,7 @@
     play: play,
     stop: stop,
     has: has,
+    durationMark: durationMark,
     syncSelection: syncSelection,
     selectionFor: selectionFor,
     pinHeader: pinHeader,
