@@ -336,7 +336,6 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .book-ops { display: flex; flex: none; margin-left: auto; }
 .book-ops .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
 .book-ops svg { width: 18px; height: 18px; }
-.book-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-btn:disabled { opacity: .3; cursor: default; background: none; border-color: transparent; }
 
 .book-settings { margin-top: 36px; display: flex; flex-direction: column; gap: 14px; }

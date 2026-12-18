@@ -528,8 +528,7 @@
           el('span', { class: 'book-title-line' },
             el('a', { href: '#/p/' + p.id, text: p.title }),
             PoemVoice.durationMark(voiceKey(p.id)),
-            localMark(p.id)),
-          el('small', { class: 'muted', text: [sections[p.s].name, p.info].filter(Boolean).join(' · ') })),
+            localMark(p.id))),
         PoemVoice.play(voiceKey(p.id)),
         bookOps(i, p.id))));
 
