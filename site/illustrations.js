@@ -516,6 +516,32 @@
     }).catch(function () { return false; });
   }
 
+  function isPendingRec(rec) {
+    var images = rec && Array.isArray(rec.images) ? rec.images : [];
+    var server = rec && typeof rec.server === 'string' ? rec.server : null;
+    if (images.length) return server == null || server !== idsOf(images);
+    return false;
+  }
+
+  // True when any poem in the selection still has local-only pictures to upload.
+  function hasPending(site, list, keyOf) {
+    var keys = [];
+    (list || []).forEach(function (item) {
+      var key = keyOf(item);
+      if (key) keys.push(String(key));
+    });
+    return whenWritesDone().then(function () {
+      return keys.reduce(function (chain, key) {
+        return chain.then(function (found) {
+          if (found) return true;
+          return readRecord(storeId(site, key)).then(function (rec) {
+            return isPendingRec(rec);
+          }).catch(function () { return false; });
+        });
+      }, Promise.resolve(false));
+    });
+  }
+
   function pushAll(site, list, keyOf) {
     var keys = [];
     (list || []).forEach(function (item) {
@@ -618,5 +644,5 @@
   }
 
   inject();
-  window.PoemArt = { mount: mount, pushAll: pushAll, pullAll: pullAll };
+  window.PoemArt = { mount: mount, pushAll: pushAll, pullAll: pullAll, hasPending: hasPending };
 })();

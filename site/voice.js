@@ -375,6 +375,7 @@
     var button = null;
     var statusFn = null;
     var gen = 0;
+    var paintGen = 0;
 
     function keyOf(item) { return hooks.key ? String(hooks.key(item)) : String(item); }
     function isDirty() {
@@ -396,8 +397,17 @@
       var have = {};
       if (keys) keys.forEach(function (k) { have[k] = true; });
       var extra = keys ? local.some(function (item) { return !have[keyOf(item)]; }) : false;
-      var offer = isDirty() || extra || ((saved === false || saved === null) && local.length > 0);
+      // saved===null (before pull) must not flash the button; only show once we know
+      // there is no server copy, or local changes / pictures still need upload.
+      var offer = isDirty() || extra || (saved === false && local.length > 0);
       button.hidden = !offer;
+      if (offer || !(window.PoemArt && PoemArt.hasPending)) return;
+      var my = ++paintGen;
+      PoemArt.hasPending(name, local, keyOf).then(function (pending) {
+        if (my !== paintGen || !button || !pending) return;
+        try { localStorage.setItem(dirtyKey, '1'); } catch (e) {}
+        button.hidden = false;
+      });
     }
     function setDirty(on) {
       try {
@@ -480,10 +490,16 @@
         return art.then(function (artNote) {
           saved = true;
           remember(list.map(keyOf));
-          if (my === gen) setDirty(false);
-          say('Подборка сохранена на сервере' + (artNote ? '. ' + artNote : ''));
-          if (hooks.onChange) hooks.onChange(hooks.loadLocal() || list);
-          return true;
+          var check = (window.PoemArt && PoemArt.hasPending)
+            ? PoemArt.hasPending(name, list, keyOf)
+            : Promise.resolve(false);
+          return check.then(function (pending) {
+            // Keep «НА СЕРВЕР» when pictures stayed local after a partial/failed art POST.
+            if (my === gen) setDirty(!!pending);
+            say('Подборка сохранена на сервере' + (artNote ? '. ' + artNote : ''));
+            if (hooks.onChange) hooks.onChange(hooks.loadLocal() || list);
+            return true;
+          });
         });
       }).catch(function (err) {
         if (err && err.status === 401) authorPin = '';
