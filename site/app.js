@@ -754,8 +754,8 @@
       stage,
       el('div', { class: 'slideshow-nav' },
         back,
-        el('button', { class: 'secondary slideshow-exit', type: 'button', onclick: exitSlideshow }, 'Выйти'),
-        next));
+        next,
+        el('button', { class: 'secondary slideshow-exit', type: 'button', onclick: exitSlideshow }, 'Выйти')));
     stage.scrollTop = 0;
   }
 
