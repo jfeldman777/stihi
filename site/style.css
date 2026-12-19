@@ -318,6 +318,15 @@ body.slideshow-on .main {
   margin: 0 auto 28px;
   font: 600 2rem/1.25 Georgia, "PT Serif", serif;
 }
+.slideshow-stage.is-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.slideshow-stage.is-title h1 {
+  margin: 0;
+  text-align: center;
+}
 .slideshow-stage.is-image {
   display: flex;
   align-items: center;
@@ -331,6 +340,24 @@ body.slideshow-on .main {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+.slideshow-stage.is-image.has-caption {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+.slideshow-stage.is-image.has-caption img {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.slideshow-caption {
+  flex: none;
+  margin: 0;
+  padding: 0 8px;
+  color: #f3eee4;
+  font: 600 1.45rem/1.3 Georgia, "PT Serif", serif;
+  text-align: center;
 }
 .slideshow-wait { color: var(--muted); }
 .slideshow-nav {
@@ -522,6 +549,7 @@ body.slideshow-on .main {
   .slideshow-stage { padding: 24px 18px 16px; }
   .slideshow-stage h1 { font-size: 1.6rem; }
   .slideshow-stage.is-image { padding: 10px; }
+  .slideshow-caption { font-size: 1.2rem; }
   .slideshow-nav { flex-wrap: wrap; }
   .brand { font-size: 1.1rem; }
 }
