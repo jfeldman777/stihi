@@ -104,7 +104,8 @@
       },
       onChange: () => {
         updateBookMarks();
-        if (decodeURIComponent(location.hash.slice(1)) === '/book') refresh();
+        const hash = decodeURIComponent(location.hash.slice(1));
+        if (hash === '/book' || hash === '/book/slideshow') refresh();
       },
     });
     selectionSync.pull();
@@ -584,6 +585,15 @@
       el('p', { class: 'book-stats' }, empty
         ? 'Подборка пока пуста. Откройте стихотворение или раздел и нажмите «+ В подборку».'
         : el('b', { text: poemsWord(list.length) })),
+      list.length ? el('div', { class: 'book-actions slideshow-start' },
+        el('button', {
+          class: 'primary',
+          type: 'button',
+          onclick: () => {
+            slideshowAt = 0;
+            location.hash = '#/book/slideshow';
+          },
+        }, 'Слайд-шоу')) : null,
       el('div', { class: 'book-actions' }, takeBtn, syncBtn),
       syncStatus,
       list.length ? el('section', { class: 'book-read' },
@@ -680,10 +690,104 @@
     updateStats();
   }
 
+  let slideshowGen = 0;
+  let slideshowAt = 0;
+  let slideshowSlides = [];
+
+  function exitSlideshow() {
+    slideshowAt = 0;
+    location.hash = '#/book';
+  }
+
+  function stepSlideshow(delta) {
+    const next = slideshowAt + delta;
+    if (next < 0 || next >= slideshowSlides.length) return;
+    slideshowAt = next;
+    paintSlideshow();
+  }
+
+  function loadSlideImages(ids) {
+    if (!window.PoemArt || !PoemArt.list) return Promise.resolve(ids.map(() => []));
+    return Promise.all(ids.map(id => PoemArt.list('stihi', id)));
+  }
+
+  function buildSlides(list, imagesByPoem) {
+    const slides = [];
+    list.forEach((p, i) => {
+      slides.push({ kind: 'poem', poem: p });
+      (imagesByPoem[i] || []).forEach(img => {
+        slides.push({ kind: 'image', poem: p, url: img.url });
+      });
+    });
+    return slides;
+  }
+
+  function paintSlideshow() {
+    const rootEl = main.querySelector('.slideshow');
+    if (!rootEl || !slideshowSlides.length) return;
+    const i = Math.max(0, Math.min(slideshowAt, slideshowSlides.length - 1));
+    slideshowAt = i;
+    const slide = slideshowSlides[i];
+    const stage = el('div', {
+      class: 'slideshow-stage' + (slide.kind === 'image' ? ' is-image' : ''),
+    });
+    if (slide.kind === 'poem') {
+      stage.append(
+        el('h1', { text: slide.poem.title }),
+        el('div', { class: 'poem-text', text: slide.poem.text }));
+    } else {
+      stage.append(el('img', { src: slide.url, alt: 'Иллюстрация к стихотворению «' + slide.poem.title + '»' }));
+    }
+    const back = el('button', {
+      class: 'secondary',
+      type: 'button',
+      disabled: i === 0,
+      onclick: () => stepSlideshow(-1),
+    }, 'Назад');
+    const next = el('button', {
+      class: 'primary',
+      type: 'button',
+      disabled: i === slideshowSlides.length - 1,
+      onclick: () => stepSlideshow(1),
+    }, 'Далее');
+    rootEl.replaceChildren(
+      stage,
+      el('div', { class: 'slideshow-nav' },
+        back,
+        next,
+        el('button', { class: 'secondary slideshow-exit', type: 'button', onclick: exitSlideshow }, 'Выйти')));
+    stage.scrollTop = 0;
+  }
+
+  function showSlideshow() {
+    markActive('book');
+    const list = book.map(id => byId.get(id));
+    if (!list.length) {
+      location.hash = '#/book';
+      return;
+    }
+    const gen = ++slideshowGen;
+    document.body.classList.add('slideshow-on');
+    setView('Слайд-шоу — ' + data.author,
+      el('div', { class: 'slideshow' },
+        el('div', { class: 'slideshow-stage slideshow-wait', text: 'Загрузка…' })));
+    loadSlideImages(list.map(p => p.id)).then(imagesByPoem => {
+      if (gen !== slideshowGen) return;
+      if (decodeURIComponent(location.hash.slice(1)) !== '/book/slideshow') return;
+      slideshowSlides = buildSlides(list, imagesByPoem);
+      if (slideshowAt >= slideshowSlides.length) slideshowAt = 0;
+      paintSlideshow();
+    });
+  }
+
   // ---- Routing ----
 
   function route() {
     const hash = decodeURIComponent(location.hash.slice(1)) || '/';
+    if (hash !== '/book/slideshow') {
+      document.body.classList.remove('slideshow-on');
+      slideshowGen++;
+    }
     let m;
     if ((m = hash.match(/^\/search\/(.*)$/s))) {
       if (search.value !== m[1]) search.value = m[1];
@@ -692,6 +796,7 @@
       search.value = '';
       if ((m = hash.match(/^\/p\/(\d+)$/)) && byId.has(m[1])) showPoem(byId.get(m[1]));
       else if ((m = hash.match(/^\/s\/(\d+)$/)) && sections[+m[1]]) showSection(sections[+m[1]]);
+      else if (hash === '/book/slideshow') showSlideshow();
       else if (hash === '/book') showBook();
       else showHome();
     }
@@ -754,6 +859,19 @@
 
   document.addEventListener('keydown', e => {
     if (e.target.closest('input, textarea') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (document.body.classList.contains('slideshow-on')) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        exitSlideshow();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepSlideshow(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepSlideshow(1);
+      }
+      return;
+    }
     if (e.key === '/') {
       e.preventDefault();
       search.focus();

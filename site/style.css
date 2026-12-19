@@ -283,6 +283,76 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .poem-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .book-stats { font-size: 1.05rem; }
+.book-actions.slideshow-start { margin-top: 12px; }
+
+body.slideshow-on .topbar,
+body.slideshow-on .sidebar,
+body.slideshow-on .backdrop { display: none !important; }
+body.slideshow-on .layout { display: block; }
+body.slideshow-on .main {
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+}
+.slideshow {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--bg);
+}
+.slideshow-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 36px 48px 24px;
+}
+.slideshow-stage h1,
+.slideshow-stage .poem-text {
+  max-width: 42rem;
+  margin-left: auto;
+  margin-right: auto;
+}
+.slideshow-stage h1 {
+  margin: 0 auto 28px;
+  font: 600 2rem/1.25 Georgia, "PT Serif", serif;
+}
+.slideshow-stage.is-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 16px;
+  background: #141210;
+}
+.slideshow-stage.is-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.slideshow-wait { color: var(--muted); }
+.slideshow-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.slideshow-nav .slideshow-exit { margin-left: auto; }
+.slideshow-nav .primary:disabled,
+.slideshow-nav .secondary:disabled { opacity: .35; cursor: default; }
+.slideshow:has(.slideshow-stage.is-image) .slideshow-nav {
+  border-top-color: #2a2622;
+  background: #141210;
+  color: #f3eee4;
+}
+.slideshow:has(.slideshow-stage.is-image) .slideshow-nav .secondary {
+  border-color: #5a534c;
+  color: #f3eee4;
+}
 .warn { color: var(--accent); }
 
 .book-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 20px 0 8px; }
@@ -448,5 +518,10 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
   }
   .main { padding: 24px 18px 60px; }
   .main h1 { font-size: 1.6rem; }
+  body.slideshow-on .main { padding: 0; }
+  .slideshow-stage { padding: 24px 18px 16px; }
+  .slideshow-stage h1 { font-size: 1.6rem; }
+  .slideshow-stage.is-image { padding: 10px; }
+  .slideshow-nav { flex-wrap: wrap; }
   .brand { font-size: 1.1rem; }
 }

@@ -422,6 +422,18 @@
     syncPlay();
   }
 
+  function list(site, key) {
+    var id = storeId(site, key);
+    return whenWritesDone().then(function () {
+      return readRecord(id).then(function (rec) {
+        var images = rec && rec.images ? rec.images : [];
+        return images.map(function (img) {
+          return { id: img.id, url: urlFor(img) };
+        });
+      }).catch(function () { return []; });
+    }).catch(function () { return []; });
+  }
+
   function mount(site, key) {
     var id = storeId(site, key);
     var root = document.createElement('div');
@@ -644,5 +656,5 @@
   }
 
   inject();
-  window.PoemArt = { mount: mount, pushAll: pushAll, pullAll: pullAll, hasPending: hasPending };
+  window.PoemArt = { mount: mount, list: list, pushAll: pushAll, pullAll: pullAll, hasPending: hasPending };
 })();
