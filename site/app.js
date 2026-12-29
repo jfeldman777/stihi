@@ -277,10 +277,13 @@
 
   function voiceKey(id) { return 's:' + id; }
 
+  const channel = main.querySelector('.tg-channel');
+
   function setView(title, ...nodes) {
     if (window.PoemVoice) PoemVoice.stop();
     document.title = title;
     main.replaceChildren(...nodes.filter(Boolean));
+    if (channel && !main.querySelector('.slideshow')) main.append(channel);
     window.scrollTo(0, 0);
   }
 
@@ -289,7 +292,8 @@
     const last = byId.get(localStorage.getItem('stihi.last'));
     setView(data.author + ' — стихи',
       el('h1', { class: 'home-title', text: data.author }),
-      el('p', { class: 'muted' }, poemsWord(poems.length) + ' в ' + sections.length + ' разделах · ', aboutLink()),
+      el('p', { class: 'muted' }, poemsWord(poems.length) + ' в ' + sections.length + ' разделах · ', aboutLink(), ' · ',
+        el('a', { class: 'tg-nav', href: 'https://t.me/tuai_school', target: '_blank', rel: 'me noopener', title: 'Инженер-философия | Яков Фельдман', text: 'Telegram-канал' })),
       last ? el('p', { class: 'continue' }, 'Продолжить чтение: ',
         el('a', { href: '#/p/' + last.id, text: last.title })) : null,
       el('div', { class: 'cards' }, ...sections.map(sec =>
